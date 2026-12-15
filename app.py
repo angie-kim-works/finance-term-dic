@@ -9,9 +9,13 @@ import io
 import streamlit as st
 
 from core import Keys, check_list, search
+from sheet import TERM_COLUMN, read_sheet
 from spacing import Verdict
 
+CHUNK = 20  # 다량 확인 때 한 번에 조회할 용어 수 (진행률 표시 단위)
+
 st.set_page_config(page_title="용어 띄어쓰기 검색", page_icon="🔎", layout="centered")
+
 
 def secret(name: str) -> str:
     try:
@@ -89,31 +93,70 @@ with tab1:
             st.warning("일부 출처를 불러오지 못했어요\n\n" + "\n".join(f"- {e}" for e in errs))
 
 with tab2:
-    st.write("용어를 한 줄에 하나씩 붙여 넣으면 띄어쓰기를 표로 정리해요.")
-    text = st.text_area("용어 목록", height=180, placeholder="금융기관\n기준금리\n이체한도")
-    if st.button("확인", type="primary", key="batch") and text.strip():
-        terms = text.splitlines()
+    how = st.radio("입력 방식", ["스프레드시트 링크", "직접 붙여 넣기"], horizontal=True)
+    rows, term_col = [], "term"
+    if how == "스프레드시트 링크":
+        st.caption(f"구글 스프레드시트 첫 행에 **{TERM_COLUMN}** 열을 두고, 공유를 '링크가 있는 모든 사용자 - 뷰어'로 설정하세요. "
+                   "링크에 탭 번호(#gid=...)가 있으면 그 탭을 읽어요.")
+        link = st.text_input("스프레드시트 링크", placeholder="https://docs.google.com/spreadsheets/d/...")
+    else:
+        text = st.text_area("용어 목록 (한 줄에 하나)", height=180, placeholder="금융기관\n기준금리\n이체한도")
+
+    if st.button("확인", type="primary", key="batch"):
+        try:
+            if how == "스프레드시트 링크":
+                if not link.strip():
+                    st.stop()
+                with st.spinner("시트 읽는 중…"):
+                    rows, term_col = read_sheet(link.strip())
+            else:
+                rows = [{"term": t.strip()} for t in text.splitlines() if t.strip()]
+        except Exception as e:  # noqa: BLE001
+            st.error(str(e))
+            st.stop()
+
+        if not rows:
+            st.warning("확인할 용어가 없어요.")
+            st.stop()
+
+        # 같은 용어는 한 번만 조회
+        unique = list(dict.fromkeys(r[term_col].strip() for r in rows))
         if DEMO:
             sample = {v.term: v for v, _ in SAMPLE}
-            verdicts = [sample.get(t.strip(), Verdict(t.strip(), "none")) for t in terms if t.strip()]
+            found = {t: sample.get(t, Verdict(t, "none")) for t in unique}
             errs = []
         else:
-            with st.spinner(f"{len(terms)}개 확인 중…"):
-                verdicts, errs = check_list(terms, keys)
-        table = [
-            {"용어": v.term, "판정": v.label, "원칙 표기": v.standard or "",
-             "허용 표기": v.allowed or "", "사전 표제어": v.raw or "", "근거 사전": ", ".join(v.dicts)}
-            for v in verdicts
-        ]
-        st.dataframe(table, use_container_width=True, hide_index=True)
+            found, errs = {}, []
+            bar = st.progress(0.0, text=f"0 / {len(unique)}")
+            for i in range(0, len(unique), CHUNK):
+                part = unique[i:i + CHUNK]
+                verdicts, e = check_list(part, keys)
+                found.update(zip(part, verdicts))
+                errs += e
+                done = min(i + CHUNK, len(unique))
+                bar.progress(done / len(unique), text=f"{done} / {len(unique)}")
+            bar.empty()
+
+        table = []
+        for r in rows:
+            v = found[r[term_col].strip()]
+            table.append({**r, "판정": v.label, "원칙 표기": v.standard or "", "허용 표기": v.allowed or "",
+                          "사전 표제어": v.raw or "", "근거 사전": ", ".join(v.dicts)})
+
+        counts = {}
+        for v in found.values():
+            counts[v.label] = counts.get(v.label, 0) + 1
+        st.write(f"용어 {len(unique)}개 확인 · " + " · ".join(f"{k} {n}" for k, n in counts.items()))
+        st.dataframe(table, width="stretch", hide_index=True)
         buf = io.StringIO()
         w = csv.DictWriter(buf, fieldnames=list(table[0].keys()))
         w.writeheader()
         w.writerows(table)
         st.download_button("CSV로 받기", buf.getvalue().encode("utf-8-sig"),
                            file_name="spacing_result.csv", mime="text/csv")
+        st.caption("원래 시트의 열은 그대로 두고 오른쪽에 판정 결과 열을 붙였어요. 시트에 그대로 붙여 넣을 수 있어요.")
         if errs:
-            st.warning("\n".join(f"- {e}" for e in errs))
+            st.warning("\n".join(f"- {e}" for e in sorted(set(errs))))
 
 with st.expander("결과 읽는 법"):
     st.markdown(
