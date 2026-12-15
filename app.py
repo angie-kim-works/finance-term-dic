@@ -96,7 +96,7 @@ with tab2:
     how = st.radio("입력 방식", ["스프레드시트 링크", "직접 붙여 넣기"], horizontal=True)
     rows, term_col = [], "term"
     if how == "스프레드시트 링크":
-        st.caption(f"구글 스프레드시트 첫 행에 **{TERM_COLUMN}** 열을 두고, 공유를 '링크가 있는 모든 사용자 - 뷰어'로 설정하세요. "
+        st.caption(f"구글 스프레드시트의 공유 설정은 '링크가 있는 모든 사용자 - 뷰어'로 설정해 주세요. "
                    "링크에 탭 번호(#gid=...)가 있으면 그 탭을 읽어요.")
         link = st.text_input("스프레드시트 링크", placeholder="https://docs.google.com/spreadsheets/d/...")
     else:
