@@ -11,7 +11,7 @@
 | `sources.py` | 외부 API 호출 (법제처, ECOS, 우리말샘, K-term) | 출처를 추가·교체하거나 응답 구조가 다를 때 |
 | `core.py` | 검색 흐름 (후보 수집 → 사전 조회 → 판정) | 조회 개수(`MAX_TERMS`)·병합 방식을 바꿀 때 |
 | `app.py` | Streamlit 화면 | 화면 문구·배치를 바꿀 때 |
-| 'style.css | Streamlit 화면 | 화면의 디자인을 수정할 때 |
+| `style.css` | Streamlit 화면 | 화면의 디자인을 수정할 때 |
 
 ## 판정 기준
 
