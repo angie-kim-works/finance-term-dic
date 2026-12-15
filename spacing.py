@@ -11,10 +11,10 @@ import re
 from dataclasses import dataclass, field
 
 LABELS = {
-    "both": "띄어 씀 원칙 · 붙여 씀 허용",
-    "spaced": "띄어 씀",
-    "joined": "붙여 씀 (한 단어)",
-    "none": "사전 미등재",
+    "both": "띄어쓰기 원칙, 붙여쓰기 허용",
+    "spaced": "띄어쓰기",
+    "joined": "붙여쓰기",
+    "none": "사전에 등록되어 있지 않음",
 }
 
 

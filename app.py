@@ -1,20 +1,25 @@
-"""용어 띄어쓰기 검색 — Streamlit 화면.
+"""금융 전문 용어 띄어쓰기 규범집 — Streamlit 화면.
 
 실행: streamlit run app.py
 인증키: .streamlit/secrets.toml (예시는 secrets.toml.example)
+색상·글자 크기: style.css 맨 위
 """
 import csv
 import io
+from html import escape
+from pathlib import Path
 
 import streamlit as st
 
 from core import Keys, check_list, search
 from sheet import TERM_COLUMN, read_sheet
-from spacing import Verdict
+from spacing import LABELS, Verdict
 
-CHUNK = 20  # 다량 확인 때 한 번에 조회할 용어 수 (진행률 표시 단위)
+CHUNK = 20  # 한번에 검색 때 한 번에 조회할 용어 수 (진행률 표시 단위)
 
-st.set_page_config(page_title="용어 띄어쓰기 검색", page_icon="🔎", layout="centered")
+st.set_page_config(page_title="금융 전문 용어 띄어쓰기 규범집", page_icon="🔎", layout="centered")
+st.markdown(f"<style>{(Path(__file__).parent / 'style.css').read_text(encoding='utf-8')}</style>",
+            unsafe_allow_html=True)
 
 
 def secret(name: str) -> str:
@@ -32,94 +37,102 @@ keys = Keys(
 )
 DEMO = not keys.any_dict  # 사전 키가 없으면 예시 데이터로 보여 줌
 
-BADGE = {"both": "🔵", "spaced": "🟣", "joined": "⚪", "none": "⬜"}
-
 SAMPLE = [  # 미리보기용 예시 (실제 API 결과 아님)
-    (Verdict("금융기관", "both", "금융 기관", "금융기관", "금융^기관", ["우리말샘"]), ["법령용어", "경제용어"]),
-    (Verdict("기준금리", "both", "기준 금리", "기준금리", "기준^금리", ["우리말샘"]), ["경제용어"]),
-    (Verdict("담보", "joined", "담보", None, "담보", ["우리말샘"]), ["법령용어"]),
-    (Verdict("선량한관리자의주의의무", "none"), ["법령용어"]),
+    (Verdict("금융기관", "both", "금융 기관", "금융기관", "금융^기관", ["우리말샘"]), ["법령 용어", "경제 용어"]),
+    (Verdict("기준금리", "both", "기준 금리", "기준금리", "기준^금리", ["우리말샘"]), ["경제 용어"]),
+    (Verdict("담보", "joined", "담보", None, "담보", ["우리말샘"]), ["법령 용어"]),
+    (Verdict("선량한관리자의주의의무", "none"), ["법령 용어"]),
 ]
+GUIDE = {  # 안내 카드 설명 문구
+    "both": "사전 표제어에 ^ 표기가 있는 전문 용어(예: 금융^기관)",
+    "spaced": "사전에 띄어 쓴 형태로 등록되어 있음",
+    "joined": "사전에 한 단어로 등록되어 있음",
+    "none": "사전에서 찾을 수 없음",
+}
+SOURCE_NOTE = "출처: 법제처 법령 용어, 한국은행 ECOS 통계 용어 사전 | 국립국어원 우리말샘, K-Term"
+
+ss = st.session_state
+ss.setdefault("mode", "direct")  # direct / bulk
+ss.setdefault("scope", "all")    # all / law / econ
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def cached_search(q, scope):
     rows, errs = search(q, scope, keys)
-    return [(r.verdict, r.sources) for r in rows], errs
+    return [(r.verdict, [s.replace("용어", " 용어") for s in r.sources]) for r in rows], errs
 
 
-def show(verdict: Verdict, tags: list[str]):
-    with st.container(border=True):
-        left, right = st.columns([3, 2])
-        main = verdict.standard or verdict.term
-        left.markdown(f"### {main}")
-        if verdict.status == "both":
-            left.caption(f"허용: **{verdict.allowed}**")
-        elif verdict.status == "none":
-            left.caption("사전에 일치하는 표제어가 없어 출처 표기 그대로 표시")
-        right.markdown(f"{BADGE[verdict.status]} **{verdict.label}**")
-        meta = " · ".join(tags + [f"사전: {d}" for d in verdict.dicts])
-        right.caption(meta)
-        if verdict.standard:
-            left.code(verdict.standard, language=None)  # 우측 상단 아이콘으로 복사
+def pills(key, options, state_key):
+    """가운데 정렬된 버튼 묶음. 선택된 버튼은 primary(활성 색)."""
+    with st.container(horizontal=True, horizontal_alignment="center", key=key):
+        for value, label in options:
+            st.button(label, key=f"{key}_{value}",
+                      type="primary" if ss[state_key] == value else "secondary",
+                      on_click=lambda v=value: ss.update({state_key: v}))
 
 
-st.title("용어 띄어쓰기 검색")
-st.caption("법령용어·경제용어의 국어사전 기준 띄어쓰기만 보여 줍니다.")
+def result_card(v: Verdict, tags):
+    meta = []
+    if v.status == "both":
+        meta.append(f"허용: {escape(v.allowed)}")
+    meta += [escape(t) for t in tags] + [f"사전: {escape(d)}" for d in v.dicts]
+    st.markdown(
+        f'<div class="result"><div class="term">{escape(v.standard or v.term)}</div>'
+        f'<div class="verdict"><span class="dot {v.status}"></span>{escape(v.label)}</div>'
+        f'<div class="meta">{" · ".join(meta)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+# ── 상단 ─────────────────────────────────────────
+st.markdown('<div class="hero"><h1>금융 전문 용어 띄어쓰기 규범집</h1>'
+            '<p>법령·경제 용어의 국어사전 기준 띄어쓰기를 검색합니다.</p></div>', unsafe_allow_html=True)
+pills("mode", [("direct", "직접 검색"), ("bulk", "한번에 검색")], "mode")
 if DEMO:
-    st.info("인증키가 없어 **예시 결과**를 보여 주고 있어요. `.streamlit/secrets.toml`에 키를 넣으면 실제 API로 조회해요.")
+    with st.container(key="notice"):
+        st.caption("인증키가 없어 예시 결과를 보여 주고 있어요.")
 
-tab1, tab2 = st.tabs(["검색", "목록 한꺼번에 확인"])
+# ── 직접 검색 ─────────────────────────────────────
+if ss.mode == "direct":
+    pills("scope", [("all", "전체"), ("law", "법령 용어"), ("econ", "경제 용어")], "scope")
+    q = st.text_input("검색어", key="q", placeholder="키워드를 입력하세요", label_visibility="collapsed").strip()
 
-with tab1:
-    with st.form("search"):
-        q = st.text_input("검색어", placeholder="예: 금융기관, 기준금리")
-        scope_label = st.radio("범위", ["전체", "법령용어", "경제용어"], horizontal=True)
-        submitted = st.form_submit_button("검색", type="primary")
-    scope = {"전체": "all", "법령용어": "law", "경제용어": "econ"}[scope_label]
-
-    if submitted and q.strip():
+    if q:
         if DEMO:
-            want = {"law": "법령용어", "econ": "경제용어"}.get(scope)
+            want = {"law": "법령 용어", "econ": "경제 용어"}.get(ss.scope)
             rows = [(v, t) for v, t in SAMPLE if want is None or want in t]
             errs = []
         else:
             with st.spinner("찾는 중…"):
-                rows, errs = cached_search(q.strip(), scope)
-        st.write(f"‘{q}’ 관련 용어 {len(rows)}개")
+                rows, errs = cached_search(q, ss.scope)
+        st.markdown(f'<p class="summary">‘{escape(q)}’ 관련 용어 {len(rows)}개</p>', unsafe_allow_html=True)
         for v, t in rows:
-            show(v, t)
+            result_card(v, t)
         if errs:
             st.warning("일부 출처를 불러오지 못했어요\n\n" + "\n".join(f"- {e}" for e in errs))
 
-with tab2:
-    how = st.radio("입력 방식", ["스프레드시트 링크", "직접 붙여 넣기"], horizontal=True)
+# ── 한번에 검색 ───────────────────────────────────
+else:
+    link = st.text_input("스프레드시트 링크", key="link", label_visibility="collapsed",
+                         placeholder="구글 스프레드시트 링크를 붙여 넣으세요").strip()
+    st.caption(f"첫 행에 **{TERM_COLUMN}** 열을 두고, 공유를 '링크가 있는 모든 사용자 - 뷰어'로 설정하세요. "
+               "링크에 #gid=...가 있으면 그 탭을 읽어요.")
+    with st.expander("링크 대신 용어 직접 붙여 넣기"):
+        text = st.text_area("용어 목록 (한 줄에 하나)", height=160, placeholder="금융기관\n기준금리\n이체한도")
+        pasted = st.button("붙여 넣은 용어 확인", key="paste_go")
+
     rows, term_col = [], "term"
-    if how == "스프레드시트 링크":
-        st.caption(f"구글 스프레드시트의 공유 설정은 '링크가 있는 모든 사용자 - 뷰어'로 설정해 주세요.")
-        link = st.text_input("스프레드시트 링크", placeholder="https://docs.google.com/spreadsheets/d/...")
-    else:
-        text = st.text_area("용어 목록 (한 줄에 하나)", height=180, placeholder="금융기관\n기준금리\n이체한도")
+    try:
+        if pasted and text.strip():
+            rows = [{"term": t.strip()} for t in text.splitlines() if t.strip()]
+        elif link:
+            with st.spinner("시트 읽는 중…"):
+                rows, term_col = read_sheet(link)
+    except Exception as e:  # noqa: BLE001
+        st.error(str(e))
 
-    if st.button("확인", type="primary", key="batch"):
-        try:
-            if how == "스프레드시트 링크":
-                if not link.strip():
-                    st.stop()
-                with st.spinner("시트 읽는 중…"):
-                    rows, term_col = read_sheet(link.strip())
-            else:
-                rows = [{"term": t.strip()} for t in text.splitlines() if t.strip()]
-        except Exception as e:  # noqa: BLE001
-            st.error(str(e))
-            st.stop()
-
-        if not rows:
-            st.warning("확인할 용어가 없어요.")
-            st.stop()
-
-        # 같은 용어는 한 번만 조회
-        unique = list(dict.fromkeys(r[term_col].strip() for r in rows))
+    if rows:
+        unique = list(dict.fromkeys(r[term_col].strip() for r in rows))  # 같은 용어는 한 번만 조회
         if DEMO:
             sample = {v.term: v for v, _ in SAMPLE}
             found = {t: sample.get(t, Verdict(t, "none")) for t in unique}
@@ -136,16 +149,18 @@ with tab2:
                 bar.progress(done / len(unique), text=f"{done} / {len(unique)}")
             bar.empty()
 
-        table = []
-        for r in rows:
-            v = found[r[term_col].strip()]
-            table.append({**r, "판정": v.label, "원칙 표기": v.standard or "", "허용 표기": v.allowed or "",
-                          "사전 표제어": v.raw or "", "근거 사전": ", ".join(v.dicts)})
+        table = [{**r, "판정": found[r[term_col].strip()].label,
+                  "원칙 표기": found[r[term_col].strip()].standard or "",
+                  "허용 표기": found[r[term_col].strip()].allowed or "",
+                  "사전 표제어": found[r[term_col].strip()].raw or "",
+                  "근거 사전": ", ".join(found[r[term_col].strip()].dicts)} for r in rows]
 
         counts = {}
         for v in found.values():
             counts[v.label] = counts.get(v.label, 0) + 1
-        st.write(f"용어 {len(unique)}개 확인 · " + " · ".join(f"{k} {n}" for k, n in counts.items()))
+        st.markdown(f'<p class="summary">용어 {len(unique)}개 · '
+                    + " · ".join(f"{escape(k)} {n}" for k, n in counts.items()) + "</p>",
+                    unsafe_allow_html=True)
         st.dataframe(table, width="stretch", hide_index=True)
         buf = io.StringIO()
         w = csv.DictWriter(buf, fieldnames=list(table[0].keys()))
@@ -153,16 +168,14 @@ with tab2:
         w.writerows(table)
         st.download_button("CSV로 받기", buf.getvalue().encode("utf-8-sig"),
                            file_name="spacing_result.csv", mime="text/csv")
-        st.caption("원래 시트의 열은 그대로 두고 오른쪽에 판정 결과 열을 붙였어요. 시트에 그대로 붙여 넣을 수 있어요.")
         if errs:
             st.warning("\n".join(f"- {e}" for e in sorted(set(errs))))
 
-with st.expander("결과 읽는 법"):
-    st.markdown(
-        "- 🔵 **띄어 씀 원칙 · 붙여 씀 허용**: 사전 표제어에 `^`가 있는 전문 용어 (예: 금융^기관)\n"
-        "- 🟣 **띄어 씀**: 사전에 띄어 쓴 구로만 올라 있음\n"
-        "- ⚪ **붙여 씀 (한 단어)**: 사전에 한 단어로 올라 있음\n"
-        "- ⬜ **사전 미등재**: 우리말샘·K-term에 일치하는 표제어 없음\n\n"
-        "용어 출처: 법제처 법령용어, 한국은행 ECOS 통계용어사전 · "
-        "띄어쓰기 기준: 국립국어원 우리말샘, K-term"
-    )
+# ── 안내 카드 ─────────────────────────────────────
+rows_html = "".join(
+    f'<div class="row"><span class="dot {k}"></span><b>{escape(LABELS[k])}</b>'
+    f'<span class="desc">{escape(GUIDE[k])}</span></div>'
+    for k in ("both", "spaced", "joined", "none")
+)
+st.markdown(f'<div class="guide"><h3>결과는 어떻게 확인하나요?</h3>{rows_html}'
+            f'<p class="src">{escape(SOURCE_NOTE)}</p></div>', unsafe_allow_html=True)
