@@ -1,0 +1,126 @@
+"""용어 띄어쓰기 검색 — Streamlit 화면.
+
+실행: streamlit run app.py
+인증키: .streamlit/secrets.toml (예시는 secrets.toml.example)
+"""
+import csv
+import io
+
+import streamlit as st
+
+from core import Keys, check_list, search
+from spacing import Verdict
+
+st.set_page_config(page_title="용어 띄어쓰기 검색", page_icon="🔎", layout="centered")
+
+def secret(name: str) -> str:
+    try:
+        return st.secrets.get(name, "") or ""
+    except Exception:  # secrets.toml이 없을 때
+        return ""
+
+
+keys = Keys(
+    law_oc=secret("LAW_OC"),
+    ecos=secret("ECOS_KEY"),
+    opendict=secret("OPENDICT_KEY"),
+    kterm=secret("KTERM_KEY"),
+)
+DEMO = not keys.any_dict  # 사전 키가 없으면 예시 데이터로 보여 줌
+
+BADGE = {"both": "🔵", "spaced": "🟣", "joined": "⚪", "none": "⬜"}
+
+SAMPLE = [  # 미리보기용 예시 (실제 API 결과 아님)
+    (Verdict("금융기관", "both", "금융 기관", "금융기관", "금융^기관", ["우리말샘"]), ["법령용어", "경제용어"]),
+    (Verdict("기준금리", "both", "기준 금리", "기준금리", "기준^금리", ["우리말샘"]), ["경제용어"]),
+    (Verdict("담보", "joined", "담보", None, "담보", ["우리말샘"]), ["법령용어"]),
+    (Verdict("선량한관리자의주의의무", "none"), ["법령용어"]),
+]
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def cached_search(q, scope):
+    rows, errs = search(q, scope, keys)
+    return [(r.verdict, r.sources) for r in rows], errs
+
+
+def show(verdict: Verdict, tags: list[str]):
+    with st.container(border=True):
+        left, right = st.columns([3, 2])
+        main = verdict.standard or verdict.term
+        left.markdown(f"### {main}")
+        if verdict.status == "both":
+            left.caption(f"허용: **{verdict.allowed}**")
+        elif verdict.status == "none":
+            left.caption("사전에 일치하는 표제어가 없어 출처 표기 그대로 표시")
+        right.markdown(f"{BADGE[verdict.status]} **{verdict.label}**")
+        meta = " · ".join(tags + [f"사전: {d}" for d in verdict.dicts])
+        right.caption(meta)
+        if verdict.standard:
+            left.code(verdict.standard, language=None)  # 우측 상단 아이콘으로 복사
+
+
+st.title("용어 띄어쓰기 검색")
+st.caption("법령용어·경제용어의 국어사전 기준 띄어쓰기만 보여 줍니다.")
+if DEMO:
+    st.info("인증키가 없어 **예시 결과**를 보여 주고 있어요. `.streamlit/secrets.toml`에 키를 넣으면 실제 API로 조회해요.")
+
+tab1, tab2 = st.tabs(["검색", "목록 한꺼번에 확인"])
+
+with tab1:
+    with st.form("search"):
+        q = st.text_input("검색어", placeholder="예: 금융기관, 기준금리")
+        scope_label = st.radio("범위", ["전체", "법령용어", "경제용어"], horizontal=True)
+        submitted = st.form_submit_button("검색", type="primary")
+    scope = {"전체": "all", "법령용어": "law", "경제용어": "econ"}[scope_label]
+
+    if submitted and q.strip():
+        if DEMO:
+            want = {"law": "법령용어", "econ": "경제용어"}.get(scope)
+            rows = [(v, t) for v, t in SAMPLE if want is None or want in t]
+            errs = []
+        else:
+            with st.spinner("찾는 중…"):
+                rows, errs = cached_search(q.strip(), scope)
+        st.write(f"‘{q}’ 관련 용어 {len(rows)}개")
+        for v, t in rows:
+            show(v, t)
+        if errs:
+            st.warning("일부 출처를 불러오지 못했어요\n\n" + "\n".join(f"- {e}" for e in errs))
+
+with tab2:
+    st.write("용어를 한 줄에 하나씩 붙여 넣으면 띄어쓰기를 표로 정리해요.")
+    text = st.text_area("용어 목록", height=180, placeholder="금융기관\n기준금리\n이체한도")
+    if st.button("확인", type="primary", key="batch") and text.strip():
+        terms = text.splitlines()
+        if DEMO:
+            sample = {v.term: v for v, _ in SAMPLE}
+            verdicts = [sample.get(t.strip(), Verdict(t.strip(), "none")) for t in terms if t.strip()]
+            errs = []
+        else:
+            with st.spinner(f"{len(terms)}개 확인 중…"):
+                verdicts, errs = check_list(terms, keys)
+        table = [
+            {"용어": v.term, "판정": v.label, "원칙 표기": v.standard or "",
+             "허용 표기": v.allowed or "", "사전 표제어": v.raw or "", "근거 사전": ", ".join(v.dicts)}
+            for v in verdicts
+        ]
+        st.dataframe(table, use_container_width=True, hide_index=True)
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=list(table[0].keys()))
+        w.writeheader()
+        w.writerows(table)
+        st.download_button("CSV로 받기", buf.getvalue().encode("utf-8-sig"),
+                           file_name="spacing_result.csv", mime="text/csv")
+        if errs:
+            st.warning("\n".join(f"- {e}" for e in errs))
+
+with st.expander("결과 읽는 법"):
+    st.markdown(
+        "- 🔵 **띄어 씀 원칙 · 붙여 씀 허용**: 사전 표제어에 `^`가 있는 전문 용어 (예: 금융^기관)\n"
+        "- 🟣 **띄어 씀**: 사전에 띄어 쓴 구로만 올라 있음\n"
+        "- ⚪ **붙여 씀 (한 단어)**: 사전에 한 단어로 올라 있음\n"
+        "- ⬜ **사전 미등재**: 우리말샘·K-term에 일치하는 표제어 없음\n\n"
+        "용어 출처: 법제처 법령용어, 한국은행 ECOS 통계용어사전 · "
+        "띄어쓰기 기준: 국립국어원 우리말샘, K-term"
+    )
